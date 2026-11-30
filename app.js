@@ -2,6 +2,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 
 const CFG = window.CRM_CONFIG || {};
+let RECOVERY = /type=recovery/.test(location.hash + location.search);
 const sb = createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
 const XLSX_URL = 'https://cdn.sheetjs.com/xlsx-0.20.3/package/xlsx.mjs';
 const MEMBER_COLS = 'workspace_id,user_id,role,display_name,email,tg_user_id,tg_username,active,created_at';
@@ -154,8 +155,19 @@ function renderAuth(mode = 'login', note = '') {
       ${field('Email', '<input name="email" type="email" required autocomplete="email">')}
       ${field('Parol', `<input name="password" type="password" required minlength="6" autocomplete="${mode === 'login' ? 'current-password' : 'new-password'}">`)}
       <button class="btn primary" style="width:100%">${mode === 'login' ? 'Kirish' : "Ro'yxatdan o'tish"}</button>
+      ${mode === 'login' ? `<button type="button" id="forgot" class="btn" style="width:100%;background:none;border:0;text-decoration:underline">Parolni unutdim</button>` : ''}
       ${note ? `<div class="note">${esc(note)}</div>` : ''}
     </form></div></div>`;
+  const fg = $('#forgot');
+  if (fg) fg.onclick = async () => {
+    const email = $('#authf input[name=email]').value.trim();
+    if (!email) return toast('Avval emailingizni yozing', true);
+    fg.disabled = true;
+    const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
+    fg.disabled = false;
+    if (error) return toast(/rate|seconds/i.test(error.message) ? "Biroz kutib, qayta urinib ko'ring" : errText(error), true);
+    renderAuth('login', "Emailingizga parolni tiklash havolasi yuborildi. Pochtani (Spam papkasini ham) tekshiring.");
+  };
   $('#authf').onsubmit = async e => {
     e.preventDefault();
     const v = Object.fromEntries(new FormData(e.target).entries());
@@ -174,6 +186,29 @@ function renderAuth(mode = 'login', note = '') {
       const m = errText(err);
       toast(/Invalid login/i.test(m) ? "Email yoki parol noto'g'ri" : /not confirmed/i.test(m) ? 'Email hali tasdiqlanmagan — pochtangizni tekshiring' : m, true);
     }
+  };
+}
+
+function renderNewPassword() {
+  $('#app').innerHTML = `<div class="auth"><div class="card">
+    <div class="brand" style="color:var(--ink)"><i style="color:#fff">K</i> Kadr Sotuv CRM</div>
+    <p class="muted small" style="margin:6px 0 0">Yangi parol o'rnating</p>
+    <form id="npf" class="stack">
+      ${field('Yangi parol', '<input name="password" type="password" required minlength="6" autocomplete="new-password">')}
+      ${field('Yana bir marta', '<input name="password2" type="password" required minlength="6" autocomplete="new-password">')}
+      <button class="btn primary" style="width:100%">Saqlash</button>
+    </form></div></div>`;
+  $('#npf').onsubmit = async e => {
+    e.preventDefault();
+    const v = Object.fromEntries(new FormData(e.target).entries());
+    if (v.password !== v.password2) return toast('Parollar bir xil emas', true);
+    const btn = $('button', e.target); btn.disabled = true;
+    const { data, error } = await sb.auth.updateUser({ password: v.password });
+    if (error) { btn.disabled = false; return toast(errText(error), true); }
+    RECOVERY = false; history.replaceState(null, '', location.pathname);
+    toast('Parol saqlandi');
+    const { data: s } = await sb.auth.getSession();
+    boot(s.session || (data.user ? { user: data.user } : null));
   };
 }
 
@@ -925,6 +960,7 @@ window.addEventListener('focus', refresh);
 // ---------------- Ishga tushirish ----------------
 async function boot(session) {
   S.user = session?.user || null;
+  if (RECOVERY && S.user) return renderNewPassword();
   if (!S.user) { S.ctx = null; S.wsId = null; return render(); }
   try { await loadContext(); await loadData(); } catch { /* toast */ }
   render();
@@ -934,6 +970,7 @@ if (!CFG.SUPABASE_URL || CFG.SUPABASE_URL.includes('YOUR-PROJECT')) {
 } else {
   let booted = false;
   sb.auth.onAuthStateChange((ev, session) => {
+    if (ev === 'PASSWORD_RECOVERY') { RECOVERY = true; booted = true; return setTimeout(renderNewPassword, 0); }
     if (ev === 'INITIAL_SESSION' || ev === 'SIGNED_IN' && (!booted || session?.user?.id !== S.user?.id) || ev === 'SIGNED_OUT') {
       booted = true; setTimeout(() => boot(session), 0);
     }
