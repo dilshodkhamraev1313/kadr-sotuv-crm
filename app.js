@@ -561,7 +561,7 @@ async function takeLead(id) {
 }
 async function newLead() {
   const v = await modal('Yangi lid', field('Ism', '<input name="name" required>') + field('Telefon', '<input name="phone" required placeholder="+998 90 123 45 67">')
-    + `<div class="grid2">${field('Shahar', '<input name="city">')}${field('Manba', `<select name="source">${['manual:Qo\'lda', 'instagram:Instagram (direct)', 'telegram:Telegram', 'tanish:Tanish-bilish', 'qongiroq:Kiruvchi qo\'ng\'iroq'].map(s => { const [k, t] = s.split(':'); return opt(k, t, 'manual'); }).join('')}</select>`)}</div>`
+    + `<div class="grid2">${field('Shahar', '<input name="city">')}${field('Manba', `<select name="source">${(settings().sources ? settings().sources.map(t => [t, t]) : [['manual', 'Qo\'lda'], ['instagram', 'Instagram (direct)'], ['telegram', 'Telegram'], ['tanish', 'Tanish-bilish'], ['qongiroq', 'Kiruvchi qo\'ng\'iroq']]).map(([k, t]) => opt(k, t, settings().sources ? settings().sources[0] : 'manual')).join('')}</select>`)}</div>`
     + field('Izoh', '<textarea name="note" rows="2"></textarea>'), { ok: "Qo'shish" });
   if (!v) return;
   const row = await q(sb.from('leads').insert({ workspace_id: S.wsId, name: v.name.trim(), phone: v.phone.trim(), city: v.city || null, source: v.source, assigned_to: me() }).select().single(), 'Lid qo\'shildi');
