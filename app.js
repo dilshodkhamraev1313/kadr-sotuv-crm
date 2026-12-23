@@ -394,6 +394,27 @@ async function moveStage(leadId, stageId) {
   return true;
 }
 
+// ---------------- Qo'ng'iroq qoralamasi ----------------
+// Yozilayotgan izoh karta qayta chizilsa, yopilsa yoki sahifa yangilansa ham yo'qolmasin; faqat saqlangach tozalanadi.
+const draftKey = id => `crm_draft_${me()}_${id}`;
+function clearDraft(id) { try { localStorage.removeItem(draftKey(id)); } catch { /* */ } }
+function saveDraft() {
+  const form = $('#callForm'); const id = form?.dataset.id; if (!id) return;
+  const picks = {};
+  $$('[data-group]', form).forEach(g => { const on = $$('.pick.on', g).map(b => b.dataset.v); if (on.length) picks[g.dataset.group] = on; });
+  const d = { q: $('#cfQ').value, n: $('#cfN').value, due: $('#cfDue').value, picks };
+  if (!d.q.trim() && !d.n.trim() && !Object.keys(picks).length) return clearDraft(id);
+  try { localStorage.setItem(draftKey(id), JSON.stringify(d)); } catch { /* xotira yopiq bo'lsa — avvalgidek */ }
+}
+function restoreDraft() {
+  const form = $('#callForm'); if (!form) return;
+  let d; try { d = JSON.parse(localStorage.getItem(draftKey(form.dataset.id))); } catch { /* */ }
+  if (!d) return;
+  $('#cfQ').value = d.q || ''; $('#cfN').value = d.n || ''; $('#cfDue').value = d.due || '';
+  $$('[data-group]', form).forEach(g => $$('.pick', g).forEach(b => b.classList.toggle('on', !!d.picks?.[g.dataset.group]?.includes(b.dataset.v))));
+  $('#cfDue').classList.toggle('hide', !d.picks?.fu?.includes('custom'));
+}
+
 // ---------------- Lid kartochkasi (drawer) ----------------
 async function openLead(id, keepScroll = false) {
   S.openLead = id;
@@ -412,7 +433,10 @@ async function openLead(id, keepScroll = false) {
     const i = S.leads.findIndex(l => l.id === id); if (i >= 0) S.leads[i] = lead; else S.leads.unshift(lead);
     S.deals = S.deals.filter(x => x.lead_id !== id).concat(deals);
     S.fus = S.fus.filter(f => f.lead_id !== id).concat(fus.filter(f => !f.done)).sort((a, b) => new Date(a.due_at) - new Date(b.due_at));
+    const f = document.activeElement; const foc = ['cfQ', 'cfN'].includes(f?.id) ? [f.id, f.selectionStart, f.selectionEnd] : null;
     d.innerHTML = `<div class="panel">${drawerHtml(lead, acts, fus, deals, pays)}</div>`;
+    restoreDraft();
+    if (foc) { const t = $('#' + foc[0]); t.focus({ preventScroll: true }); t.setSelectionRange(foc[1], foc[2]); }
     d.classList.remove('hide');
     if (keepScroll) $('.panel', d).scrollTop = prevScroll;
   } catch { if (!keepScroll) closeDrawer(); }
@@ -447,6 +471,7 @@ function drawerHtml(l, acts, fus, deals, pays) {
       ${dl.status !== 'cancelled' ? `<div class="row" style="margin-top:8px"><button class="btn sm primary" data-act="pay" data-id="${dl.id}">+ To'lov</button>
         ${isManager() ? `<button class="btn sm ghost danger" data-act="dealcancel" data-id="${dl.id}">Bekor qilish</button>` : ''}</div>` : ''}</div>`;
   }).join('');
+  const notes = acts.filter(a => ['note', 'call'].includes(a.kind) && (a.body || a.questions)).slice(0, 3);
   return `<div class="dh"><div class="spread"><div class="grow">
       <h2>${esc(l.name || 'Ismsiz')} ${tempChip(l.temperature)} ${l.score ? `<span class="chip">${l.score} ball</span>` : ''}</h2>
       <div class="row" style="margin-top:4px"><a class="phone-big" href="tel:+${digits(l.phone_norm || l.phone)}">📞 ${esc(l.phone)}</a>${tg ? `<a class="btn sm" href="${tg}" target="_blank" rel="noopener">Telegram</a>` : ''}</div></div>
@@ -464,7 +489,7 @@ function drawerHtml(l, acts, fus, deals, pays) {
       </div>${st?.kind === 'lost' ? `<div style="margin-top:10px">${field('Rad sababi', `<select data-lf="lost_reason_id"><option value="">—</option>${S.reasons.map(r => opt(r.id, r.name, l.lost_reason_id)).join('')}</select>`)}</div>` : ''}
       ${!l.assigned_to ? `<button class="btn primary" style="margin-top:10px;width:100%" data-act="take" data-id="${l.id}">✋ Men oldim</button>` : ''}</div>
 
-      <div class="card" id="callForm"><h3>📞 Qo'ng'iroq natijasi</h3>
+      <div class="card" id="callForm" data-id="${l.id}"><h3>📞 Qo'ng'iroq natijasi</h3>
         <div class="chips" style="margin-top:10px" data-group="result">${RESULTS.map(([k, t]) => `<button class="pick" data-act="pick" data-v="${k}">${t}</button>`).join('')}</div>
         <div class="muted small" style="margin:12px 0 6px">Qiziqish</div>
         <div class="chips" data-group="interest">${TEMPS.map(([k, t]) => `<button class="pick" data-act="pick" data-v="${k}">${t}</button>`).join('')}</div>
@@ -475,6 +500,7 @@ function drawerHtml(l, acts, fus, deals, pays) {
         <div class="chips" data-group="fu">${[['1h', '1 soatdan keyin'], ['18', 'Bugun 18:00'], ['tom10', 'Ertaga 10:00'], ['3d', '3 kundan keyin'], ['custom', 'Boshqa vaqt']].map(([k, t]) => `<button class="pick" data-act="pick" data-v="${k}">${t}</button>`).join('')}</div>
         <input type="datetime-local" id="cfDue" class="hide" style="margin-top:8px">
         <div class="row" style="margin-top:14px"><button class="btn primary" data-act="savecall" data-id="${l.id}">Saqlash</button><button class="btn" data-act="savenote" data-id="${l.id}">Faqat izoh</button></div>
+        ${notes.length ? `<div class="muted small" style="margin:14px 0 0">Saqlangan izohlar</div><ul class="tl">${notes.map(a => `<li><div class="ic">📝</div><div class="grow"><div style="white-space:pre-wrap">${esc([a.body, a.questions && 'Savol: ' + a.questions].filter(Boolean).join('\n'))}</div><div class="meta">${fmtDT(a.created_at)}${a.created_by ? ' · ' + esc(memberName(a.created_by)) : ''}</div></div></li>`).join('')}</ul>` : ''}
       </div>
 
       <div class="card"><div class="spread"><h3>⏰ Eslatmalar</h3><button class="btn sm" data-act="addfu" data-id="${l.id}">+ Eslatma</button></div>
@@ -519,7 +545,7 @@ async function saveCall(leadId, noteOnly) {
   const pick = g => $$(`[data-group="${g}"] .pick.on`, form).map(b => b.dataset.v);
   const result = pick('result')[0]; const interest = pick('interest')[0] || null; const obj = pick('obj');
   const qs = $('#cfQ').value.trim(); const note = $('#cfN').value.trim(); const fu = pick('fu')[0];
-  if (!noteOnly && !result) return toast("Qo'ng'iroq natijasini tanlang", true);
+  if (!noteOnly && !result) return toast(note || qs ? "Hali saqlanmadi: qo'ng'iroq natijasini tanlang yoki «Faqat izoh»ni bosing" : "Qo'ng'iroq natijasini tanlang", true);
   if (noteOnly && !note && !qs) return toast('Izoh yozing', true);
   let due = null;
   if (fu === 'custom') { const v = $('#cfDue').value; if (!v) return toast('Vaqtni kiriting', true); due = fromLocalInput(v); }
@@ -531,6 +557,7 @@ async function saveCall(leadId, noteOnly) {
       : { workspace_id: S.wsId, lead_id: leadId, kind: 'call', call_result: result, interest, objections: obj, questions: qs || null, body: note || null, created_by: me() }));
     if (due) await q(sb.from('followups').insert({ workspace_id: S.wsId, lead_id: leadId, due_at: due.toISOString(),
       note: result === 'answered' ? (qs || note || "Qayta qo'ng'iroq").slice(0, 120) : "Qayta qo'ng'iroq", assigned_to: l?.assigned_to || me() }));
+    clearDraft(leadId);
     toast(due ? `Saqlandi · eslatma ${fmtDT(due)}` : 'Saqlandi');
     await openLead(leadId, true); rerenderMain();
   } catch { $$('button', form).forEach(b => { b.disabled = false; }); }
@@ -881,6 +908,7 @@ const ACT = {
     if (g.dataset.group === 'result' && el.classList.contains('on') && ['no_answer', 'busy'].includes(el.dataset.v)) {
       const fu = $('[data-group="fu"]'); if (!$('.pick.on', fu)) $('[data-v="1h"]', fu)?.classList.add('on');
     }
+    saveDraft();
   },
   savecall: el => saveCall(el.dataset.id, false),
   savenote: el => saveCall(el.dataset.id, true),
@@ -940,6 +968,7 @@ document.addEventListener('keydown', e => {
 document.addEventListener('submit', e => { const f = e.target; if (!f.dataset.form) return; e.preventDefault(); submitForm(f).catch(() => {}); });
 let searchT;
 document.addEventListener('input', e => {
+  if (['cfQ', 'cfN', 'cfDue'].includes(e.target.id)) return saveDraft();
   if (e.target.id !== 'lq') return;
   S.filters.q = e.target.value; clearTimeout(searchT);
   searchT = setTimeout(() => { const pos = e.target.selectionStart; rerenderMain(); const n = $('#lq'); if (n) { n.focus(); n.setSelectionRange(pos, pos); } }, 200);
